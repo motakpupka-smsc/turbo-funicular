@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Для тебя</title>
+  <script src="https://telegram.org"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background: radial-gradient(circle at center, #21040d 0%, #090103 100%);
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+
+    .scene {
+      position: relative;
+      width: 312px;
+      height: 360px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .glow {
+      position: absolute;
+      top: 55px;
+      width: 200px;
+      height: 200px;
+      background: radial-gradient(circle, rgba(165, 14, 52, 0.45) 0%, rgba(100, 0, 25, 0) 70%);
+      border-radius: 50%;
+      opacity: 0;
+      transform: scale(0.6);
+      transition: all 2.5s ease-out;
+      pointer-events: none;
+    }
+
+    .bloom .glow {
+      opacity: 1;
+      transform: scale(1.25);
+    }
+
+    canvas {
+      width: 312px;
+      height: 360px;
+      image-rendering: -moz-crisp-edges;
+      image-rendering: -webkit-crisp-edges;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      z-index: 2;
+    }
+
+    .message-box {
+      margin-top: 8px;
+      text-align: center;
+      z-index: 10;
+      padding: 0 20px;
+    }
+
+    .love-text {
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: #ffe6ec;
+      text-shadow: 0 0 14px rgba(185, 18, 58, 0.95), 0 0 28px rgba(125, 15, 45, 0.75);
+      opacity: 0;
+      transform: translateY(16px);
+      transition: all 1.5s ease-out;
+    }
+
+    .visible .love-text {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .hint {
+      margin-top: 12px;
+      font-size: 13px;
+      color: rgba(244, 180, 198, 0.55);
+      opacity: 0;
+      transition: opacity 1s ease 1.2s;
+    }
+
+    .visible .hint {
+      opacity: 1;
+    }
+
+    .particle {
+      position: absolute;
+      pointer-events: none;
+      animation: floatUp linear forwards;
+      opacity: 0;
+    }
+
+    @keyframes floatUp {
+      0% { transform: translateY(0) scale(0.5); opacity: 0; }
+      20% { opacity: 0.85; }
+      100% { transform: translateY(-280px) scale(1.15); opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="scene" id="scene" onclick="rebloom()" title="Нажми на розу">
+    <div class="glow"></div>
+    <canvas id="roseCanvas" width="104" height="120"></canvas>
+  </div>
+
+  <div class="message-box" id="msgBox">
+    <div class="love-text">Я тебя люблю ❤️</div>
+    <div class="hint">Нажми на розу, чтобы раскрыть её снова</div>
+  </div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#160309');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#090103');
+    }
+
+    const canvas = document.getElementById('roseCanvas');
+    const ctx = canvas.getContext('2d');
+    const scene = document.getElementById('scene');
+    const msgBox = document.getElementById('msgBox');
+
+    const W = 104;
+    const H = 120;
+
+    // Разноцветные оттенки бордового: от тёмно-винного и сливового до гранатового и рубинового
+    const burgundyPalette = [
+      '#29020b',
+      '#3b0412',
+      '#4a0518',
+      '#59071d',
+      '#690922',
+      '#780c28',
+      '#870f2e',
+      '#991437',
+      '#610724',
+      '#ab1a40'
+    ];
+
+    const greenPalette = [
+      '#0d2913', '#143d1d', '#1b5227', '#246632', '#2f7d3f'
+    ];
+
+    const pixelNoise = Array.from({ length: H }, () =>
+      Array.from({ length: W }, () => Math.random())
+    );
+
+    let progress = 0;
+    let animId = null;
+    let textShown = false;
+
+    function drawPixel(x, y, color) {
+      const px = Math.round(x);
+      const py = Math.round(y);
+      if (px >= 0 && px < W && py >= 0 && py < H) {
+        ctx.fillStyle = color;
+        ctx.fillRect(px, py, 1, 1);
+      }
+    }
+
+    function drawPetal(cx, cy, rx, ry, angle, layerBoost) {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const bound = Math.ceil(Math.max(rx, ry) + 2);
+
+      for (let dy = -bound; dy <= bound; dy++) {
+        for (let dx = -bound; dx <= bound; dx++) {
+          const lx = dx * cos + dy * sin;
+          const ly = -dx * sin + dy * cos;
+
+          const normY = ly / ry;
+          const widthMod = normY < 0 ? 1 + normY * 0.25 : 1 - normY * 0.14;
+          const dist = (lx * lx) / ((rx * widthMod) * (rx * widthMod)) + (ly * ly) / (ry * ry);
+
+          if (dist <= 1) {
+            const screenX = Math.round(cx + dx);
+            const screenY = Math.round(cy + dy);
+            const noiseVal = pixelNoise[screenY]?.[screenX] ?? 0.5;
+
+            const edgeLight = Math.sqrt(dist) * 0.42;
+            const heightLight = (1 - (normY + 1) / 2) * 0.32;
+            let tone = edgeLight + heightLight + layerBoost + (noiseVal - 0.5) * 0.52;
+
+            if (dist > 0.85) {
+              tone -= 0.35;
+            }
+
+            const idx = Math.max(0, Math.min(burgundyPalette.length - 1, Math.floor(tone * burgundyPalette.length)));
+            drawPixel(screenX, screenY, burgundyPalette[idx]);
+          }
+        }
+      }
+    }
+
+    function drawLeaf(startX, startY, dir, scale) {
+      if (scale <= 0.05) return;
+      const len = Math.round(20 * scale);
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const width = Math.sin(t * Math.PI) * 5.5 * scale;
+        const x = startX + dir * i;
+        const y = startY - Math.sin(t * Math.PI * 0.8) * 4.5 * scale;
+
+        for (let w = -Math.ceil(width); w <= Math.ceil(width); w++) {
+          const px = Math.round(x);
+          const py = Math.round(y + w);
+          const n = pixelNoise[py]?.[px] ?? 0.5;
+          const isVein = Math.abs(w) < 0.75;
+          const colorIdx = isVein ? 1 : Math.min(4, Math.floor(n * 4) + 1);
+          drawPixel(px, py, greenPalette[colorIdx]);
+        }
+      }
+    }
+
+    function renderFrame() {
+      ctx.clearRect(0, 0, W, H);
+
+      const cx = 52;
+      const baseY = 47;
+
+      const stemGrowth = Math.min(1, progress * 2.2);
+      const stemTop = Math.round(112 - stemGrowth * 58);
+      for (let y = 112; y >= stemTop; y--) {
+        const wave = Math.round(Math.sin(y * 0.11) * 0.8);
+        const n = pixelNoise[y]?.[cx] ?? 0.5;
+        drawPixel(cx - 1 + wave, y, greenPalette[n > 0.5 ? 1 : 2]);
+        drawPixel(cx + wave, y, greenPalette[n > 0.4 ? 3 : 2]);
+      }
+
+      if (stemGrowth > 0.5) {
+        drawPixel(cx - 2, 90, '#4a0518');
+        drawPixel(cx - 3, 89, '#690922');
+      }
+      if (stemGrowth > 0.8) {
+        drawPixel(cx + 1, 73, '#4a0518');
+        drawPixel(cx + 2, 72, '#690922');
+      }
+
+      const leafGrowth = Math.max(0, Math.min(1, (progress - 0.25) * 2.2));
+      drawLeaf(cx - 1, 84, -1, leafGrowth);
+      drawLeaf(cx + 1, 71, 1, Math.max(0, (progress - 0.35) * 2.4));
+
+      const bloom = Math.max(0, Math.min(1, (progress - 0.18) / 0.82));
+      const ease = 1 - Math.pow(1 - bloom, 3);
+
+      if (bloom > 0.01) {
+        const s = 0.45 + ease * 0.55;
+
+        drawPetal(cx - 13 * ease, baseY + 2 * ease, 12 * s, 15 * s, -0.78 * ease, 0.05);
+        drawPetal(cx + 13 * ease, baseY + 2 * ease, 12 * s, 15 * s, 0.78 * ease, 0.05);
+
+        drawPetal(cx - 8 * ease, baseY + 8 * ease, 11 * s, 12 * s, -1.05 * ease, -0.05);
+        drawPetal(cx + 8 * ease, baseY + 8 * ease, 11 * s, 12 * s, 1.05 * ease, -0.05);
+
+        drawPetal(cx - 9 * ease, baseY - 1 * ease, 11 * s, 14 * s, -0.48 * ease, 0.14);
+        drawPetal(cx + 9 * ease, baseY - 1 * ease, 11 * s, 14 * s, 0.48 * ease, 0.14);
+
+        drawPetal(cx, baseY + 4 * ease, 13 * s, 12 * s, 0, 0.18);
+
+        drawPetal(cx - 4.5 * ease, baseY - 3 * ease, 8.5 * s, 12 * s, -0.24 * ease, 0.24);
+        drawPetal(cx + 4.5 * ease, baseY - 3 * ease, 8.5 * s, 12 * s, 0.24 * ease, 0.24);
+
+        drawPetal(cx, baseY - 4 * ease, 7 * s, 9.5 * s, 0, 0.1);
+      }
+
+      if (progress < 1) {
+        progress += 0.0085;
+        animId = requestAnimationFrame(renderFrame);
+      }
+
+      if (progress > 0.65 && !textShown) {
+        textShown = true;
+        msgBox.classList.add('visible');
+        if (tg?.HapticFeedback) {
+          tg.HapticFeedback.notificationOccurred('success');
+        }
+      }
+    }
+
+    function startBloom() {
+      if (animId) cancelAnimationFrame(animId);
+      progress = 0;
+      textShown = false;
+      scene.classList.add('bloom');
+      msgBox.classList.remove('visible');
+      if (tg?.HapticFeedback) {
+        tg.HapticFeedback.impactOccurred('soft');
+      }
+      renderFrame();
+    }
+
+    function rebloom() {
+      scene.classList.remove('bloom');
+      msgBox.classList.remove('visible');
+      if (tg?.HapticFeedback) {
+        tg.HapticFeedback.impactOccurred('light');
+      }
+      setTimeout(startBloom, 250);
+    }
+
+    function spawnParticle() {
+      const particle = document.createElement('div');
+      particle.className = 'particle';
+      const symbols = ['🥀', '❤️', '✨', '🍷'];
+      particle.innerText = symbols[Math.floor(Math.random() * symbols.length)];
+      particle.style.left = Math.random() * 100 + 'vw';
+      particle.style.bottom = '8vh';
+      particle.style.fontSize = (12 + Math.random() * 12) + 'px';
+      particle.style.animationDuration = (3.8 + Math.random() * 3) + 's';
+      document.body.appendChild(particle);
+
+      setTimeout(() => particle.remove(), 6800);
+    }
+
+    window.addEventListener('load', () => {
+      setTimeout(startBloom, 200);
+      setInterval(spawnParticle, 750);
+    });
+  </script>
+
+</body>
+</html>
